@@ -1,36 +1,64 @@
-import { query } from '../config/database.js';
+import mongoose from 'mongoose';
+import { Review, Project, EngineerProfile, ContractorProfile } from '../models/index.js';
 import { success, error as sendError, paginated } from '../utils/apiResponse.js';
+import { isValidId, serializeReview } from '../utils/serialize.js';
+
+const updateProfessionalRating = async (revieweeId) => {
+  const stats = await Review.aggregate([
+    { $match: { revieweeId: new mongoose.Types.ObjectId(revieweeId) } },
+    { $group: { _id: '$revieweeId', avg: { $avg: '$rating' }, count: { $sum: 1 } } },
+  ]);
+
+  const rating = stats[0] ? Number(stats[0].avg.toFixed(2)) : 0;
+  const totalReviews = stats[0] ? stats[0].count : 0;
+
+  await Promise.all([
+    EngineerProfile.updateOne({ userId: revieweeId }, { $set: { rating, totalReviews } }),
+    ContractorProfile.updateOne({ userId: revieweeId }, { $set: { rating, totalReviews } }),
+  ]);
+};
 
 export const getReviews = async (req, res, next) => {
   try {
-    const { page = 1, limit = 10, project_id, reviewee_id } = req.query;
-    const offset = (page - 1) * limit;
-    const params = [];
-    const conditions = [];
+    const { page = 1, limit = 10, project_id } = req.query;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, parseInt(limit, 10) || 10);
 
-    if (project_id) { params.push(project_id); conditions.push(`r.project_id = $${params.length}`); }
-    if (reviewee_id) { params.push(reviewee_id); conditions.push(`r.reviewee_id = $${params.length}`); }
+    const filter = {};
+    if (project_id && isValidId(project_id)) filter.projectId = project_id;
 
-    const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+    const [total, reviews] = await Promise.all([
+      Review.countDocuments(filter),
+      Review.find(filter)
+        .populate('projectId', 'title')
+        .populate('reviewerId', 'fullName avatarUrl')
+        .populate('revieweeId', 'fullName')
+        .sort({ createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+    ]);
 
-    const countResult = await query(`SELECT COUNT(*) FROM reviews r ${whereClause}`, params);
-    const total = parseInt(countResult.rows[0].count);
+    return paginated(res, reviews.map(serializeReview), pageNum, limitNum, total);
+  } catch (err) {
+    next(err);
+  }
+};
 
-    params.push(limit, offset);
-    const result = await query(
-      `SELECT r.*, reviewer.full_name as reviewer_name, reviewee.full_name as reviewee_name,
-       p.title as project_title
-       FROM reviews r
-       JOIN users reviewer ON r.reviewer_id = reviewer.id
-       JOIN users reviewee ON r.reviewee_id = reviewee.id
-       JOIN projects p ON r.project_id = p.id
-       ${whereClause}
-       ORDER BY r.created_at DESC
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params
-    );
+export const getEngineerReviews = async (req, res, next) => {
+  try {
+    if (!isValidId(req.params.engineerId)) {
+      return sendError(res, 'Aqoonsiga injineerka ma saxna.', 400);
+    }
 
-    return paginated(res, result.rows, page, limit, total);
+    const reviews = await Review.find({ revieweeId: req.params.engineerId })
+      .populate('projectId', 'title')
+      .populate('reviewerId', 'fullName avatarUrl')
+      .populate('revieweeId', 'fullName')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return success(res, reviews.map(serializeReview));
   } catch (err) {
     next(err);
   }
@@ -40,37 +68,40 @@ export const createReview = async (req, res, next) => {
   try {
     const { project_id, reviewee_id, rating, comment } = req.body;
 
-    // Check project is completed
-    const project = await query('SELECT status FROM projects WHERE id = $1', [project_id]);
-    if (project.rows.length === 0) return sendError(res, 'Project not found.', 404);
-    if (project.rows[0].status !== 'completed') {
-      return sendError(res, 'Can only review completed projects.', 400);
+    if (!isValidId(project_id) || !isValidId(reviewee_id)) {
+      return sendError(res, 'Aqoonsiga mashruuca ama qofka la qiimeynayo ma saxna.', 400);
     }
 
-    const existing = await query(
-      'SELECT id FROM reviews WHERE project_id = $1 AND reviewer_id = $2',
-      [project_id, req.user.id]
-    );
-    if (existing.rows.length > 0) return sendError(res, 'You already reviewed this project.', 409);
+    const project = await Project.findById(project_id).lean();
+    if (!project) {
+      return sendError(res, 'Mashruuca lama helin.', 404);
+    }
 
-    const result = await query(
-      `INSERT INTO reviews (project_id, reviewer_id, reviewee_id, rating, comment)
-       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [project_id, req.user.id, reviewee_id, rating, comment]
-    );
+    if (
+      req.user.role !== 'admin' &&
+      project.clientId.toString() !== req.user.id &&
+      project.engineerId.toString() !== req.user.id
+    ) {
+      return sendError(res, 'Waxaad qiimeyn kartaa oo keliya mashruuc aad ka qayb qaadatay.', 403);
+    }
 
-    // Update engineer's average rating
-    const avgResult = await query(
-      `SELECT AVG(rating)::numeric(3,2) as avg_rating, COUNT(*)::int as total
-       FROM reviews WHERE reviewee_id = $1`,
-      [reviewee_id]
-    );
-    await query(
-      'UPDATE engineer_profiles SET rating = $1, total_reviews = $2, updated_at = NOW() WHERE user_id = $3',
-      [avgResult.rows[0].avg_rating, avgResult.rows[0].total, reviewee_id]
-    );
+    const review = await Review.create({
+      projectId: project_id,
+      reviewerId: req.user.id,
+      revieweeId: reviewee_id,
+      rating: Math.min(5, Math.max(1, Number(rating) || 5)),
+      comment: comment || null,
+    });
 
-    return success(res, result.rows[0], 'Review submitted.', 201);
+    await updateProfessionalRating(reviewee_id);
+
+    const populated = await Review.findById(review._id)
+      .populate('projectId', 'title')
+      .populate('reviewerId', 'fullName avatarUrl')
+      .populate('revieweeId', 'fullName')
+      .lean();
+
+    return success(res, serializeReview(populated), 'Qiimeynta si guul leh ayaa loo diray.', 201);
   } catch (err) {
     next(err);
   }
@@ -78,19 +109,33 @@ export const createReview = async (req, res, next) => {
 
 export const updateReview = async (req, res, next) => {
   try {
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga qiimeynta ma saxna.', 400);
+    }
+
+    const existing = await Review.findById(req.params.id);
+    if (!existing) {
+      return sendError(res, 'Qiimeynta lama helin.', 404);
+    }
+
+    if (req.user.role !== 'admin' && existing.reviewerId.toString() !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku beddesho qiimeyntan.', 403);
+    }
+
     const { rating, comment } = req.body;
+    if (rating !== undefined) existing.rating = Math.min(5, Math.max(1, Number(rating)));
+    if (comment !== undefined) existing.comment = comment;
+    await existing.save();
 
-    const existing = await query('SELECT * FROM reviews WHERE id = $1', [req.params.id]);
-    if (existing.rows.length === 0) return sendError(res, 'Review not found.', 404);
-    if (existing.rows[0].reviewer_id !== req.user.id) return sendError(res, 'Not authorized.', 403);
+    await updateProfessionalRating(existing.revieweeId);
 
-    const result = await query(
-      `UPDATE reviews SET rating = COALESCE($1,rating), comment = COALESCE($2,comment), updated_at = NOW()
-       WHERE id = $3 RETURNING *`,
-      [rating, comment, req.params.id]
-    );
+    const populated = await Review.findById(existing._id)
+      .populate('projectId', 'title')
+      .populate('reviewerId', 'fullName avatarUrl')
+      .populate('revieweeId', 'fullName')
+      .lean();
 
-    return success(res, result.rows[0], 'Review updated.');
+    return success(res, serializeReview(populated), 'Qiimeynta waa la cusboonaysiiyay.');
   } catch (err) {
     next(err);
   }
@@ -98,31 +143,24 @@ export const updateReview = async (req, res, next) => {
 
 export const deleteReview = async (req, res, next) => {
   try {
-    const existing = await query('SELECT * FROM reviews WHERE id = $1', [req.params.id]);
-    if (existing.rows.length === 0) return sendError(res, 'Review not found.', 404);
-    if (existing.rows[0].reviewer_id !== req.user.id && req.user.role !== 'admin') {
-      return sendError(res, 'Not authorized.', 403);
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga qiimeynta ma saxna.', 400);
     }
 
-    await query('DELETE FROM reviews WHERE id = $1', [req.params.id]);
-    return success(res, null, 'Review deleted.');
-  } catch (err) {
-    next(err);
-  }
-};
+    const existing = await Review.findById(req.params.id);
+    if (!existing) {
+      return sendError(res, 'Qiimeynta lama helin.', 404);
+    }
 
-export const getEngineerReviews = async (req, res, next) => {
-  try {
-    const result = await query(
-      `SELECT r.*, reviewer.full_name as reviewer_name, p.title as project_title
-       FROM reviews r
-       JOIN users reviewer ON r.reviewer_id = reviewer.id
-       JOIN projects p ON r.project_id = p.id
-       WHERE r.reviewee_id = $1
-       ORDER BY r.created_at DESC`,
-      [req.params.engineerId]
-    );
-    return success(res, result.rows);
+    if (req.user.role !== 'admin' && existing.reviewerId.toString() !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku tirtirto qiimeyntan.', 403);
+    }
+
+    const revieweeId = existing.revieweeId;
+    await existing.deleteOne();
+    await updateProfessionalRating(revieweeId);
+
+    return success(res, null, 'Qiimeynta waa la tirtiray.');
   } catch (err) {
     next(err);
   }

@@ -2,6 +2,7 @@ import React from 'react';
 import { useAuth } from '../../context/AuthContext';
 import AdminDashboard from './AdminDashboard';
 import EngineerDashboard from './EngineerDashboard';
+import ContractorDashboard from './ContractorDashboard';
 import ClientDashboard from './ClientDashboard';
 import WorkerDashboard from './WorkerDashboard';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -14,6 +15,8 @@ const Dashboard = () => {
   switch (user?.role) {
     case 'admin':
       return <AdminDashboard />;
+    case 'contractor':
+      return <ContractorDashboard />;
     case 'engineer':
       return <EngineerDashboard />;
     case 'worker':

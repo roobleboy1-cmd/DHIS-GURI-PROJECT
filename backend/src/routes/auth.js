@@ -10,7 +10,7 @@ router.post('/register', [
   body('full_name').trim().notEmpty().withMessage('Full name is required.'),
   body('email').isEmail().withMessage('Valid email is required.'),
   body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters.'),
-  body('role').optional().isIn(['client', 'engineer']).withMessage('Role must be client or engineer.')
+  body('role').optional().isIn(['client', 'engineer', 'contractor']).withMessage('Role must be client, engineer, or contractor.')
 ], validate, register);
 
 router.post('/login', [

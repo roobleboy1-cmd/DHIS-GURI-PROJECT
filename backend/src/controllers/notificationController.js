@@ -1,48 +1,24 @@
-import { query } from '../config/database.js';
+import { Notification } from '../models/index.js';
 import { success, error as sendError, paginated } from '../utils/apiResponse.js';
+import { isValidId, serializeNotification } from '../utils/serialize.js';
 
 export const getMyNotifications = async (req, res, next) => {
   try {
-    const { page = 1, limit = 20 } = req.query;
-    const offset = (page - 1) * limit;
+    const { page = 1, limit = 15 } = req.query;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, parseInt(limit, 10) || 15);
 
-    const countResult = await query(
-      'SELECT COUNT(*) FROM notifications WHERE user_id = $1', [req.user.id]
-    );
-    const total = parseInt(countResult.rows[0].count);
+    const filter = { userId: req.user.id };
+    const [total, notifications] = await Promise.all([
+      Notification.countDocuments(filter),
+      Notification.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+    ]);
 
-    const result = await query(
-      `SELECT * FROM notifications WHERE user_id = $1
-       ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
-      [req.user.id, limit, offset]
-    );
-
-    return paginated(res, result.rows, page, limit, total);
-  } catch (err) {
-    next(err);
-  }
-};
-
-export const markAsRead = async (req, res, next) => {
-  try {
-    const result = await query(
-      'UPDATE notifications SET is_read = true WHERE id = $1 AND user_id = $2 RETURNING *',
-      [req.params.id, req.user.id]
-    );
-    if (result.rows.length === 0) return sendError(res, 'Notification not found.', 404);
-    return success(res, result.rows[0], 'Marked as read.');
-  } catch (err) {
-    next(err);
-  }
-};
-
-export const markAllAsRead = async (req, res, next) => {
-  try {
-    await query(
-      'UPDATE notifications SET is_read = true WHERE user_id = $1 AND is_read = false',
-      [req.user.id]
-    );
-    return success(res, null, 'All notifications marked as read.');
+    return paginated(res, notifications.map(serializeNotification), pageNum, limitNum, total);
   } catch (err) {
     next(err);
   }
@@ -50,11 +26,39 @@ export const markAllAsRead = async (req, res, next) => {
 
 export const getUnreadCount = async (req, res, next) => {
   try {
-    const result = await query(
-      'SELECT COUNT(*)::int as count FROM notifications WHERE user_id = $1 AND is_read = false',
-      [req.user.id]
-    );
-    return success(res, { unread_count: result.rows[0].count });
+    const count = await Notification.countDocuments({ userId: req.user.id, isRead: false });
+    return success(res, { unread_count: count });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const markAsRead = async (req, res, next) => {
+  try {
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga ogeysiiska ma saxna.', 400);
+    }
+
+    const updated = await Notification.findOneAndUpdate(
+      { _id: req.params.id, userId: req.user.id },
+      { $set: { isRead: true } },
+      { returnDocument: 'after' }
+    ).lean();
+
+    if (!updated) {
+      return sendError(res, 'Ogeysiiska lama helin.', 404);
+    }
+
+    return success(res, serializeNotification(updated), 'Ogeysiiska waa la calaamadeeyay in la akhriyay.');
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const markAllAsRead = async (req, res, next) => {
+  try {
+    await Notification.updateMany({ userId: req.user.id, isRead: false }, { $set: { isRead: true } });
+    return success(res, null, 'Dhammaan ogeysiisyada waa la calaamadeeyay in la akhriyay.');
   } catch (err) {
     next(err);
   }
@@ -62,12 +66,20 @@ export const getUnreadCount = async (req, res, next) => {
 
 export const deleteNotification = async (req, res, next) => {
   try {
-    const result = await query(
-      'DELETE FROM notifications WHERE id = $1 AND user_id = $2 RETURNING id',
-      [req.params.id, req.user.id]
-    );
-    if (result.rows.length === 0) return sendError(res, 'Notification not found.', 404);
-    return success(res, null, 'Notification deleted.');
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga ogeysiiska ma saxna.', 400);
+    }
+
+    const deleted = await Notification.findOneAndDelete({
+      _id: req.params.id,
+      userId: req.user.id,
+    }).lean();
+
+    if (!deleted) {
+      return sendError(res, 'Ogeysiiska lama helin.', 404);
+    }
+
+    return success(res, null, 'Ogeysiiska waa la tirtiray.');
   } catch (err) {
     next(err);
   }

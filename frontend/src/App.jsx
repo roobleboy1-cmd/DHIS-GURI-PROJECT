@@ -97,7 +97,7 @@ function App() {
         <Route
           path="/workers"
           element={
-            <ProtectedRoute allowedRoles={['admin', 'engineer']}>
+            <ProtectedRoute allowedRoles={['admin', 'engineer', 'contractor']}>
               <Workers />
             </ProtectedRoute>
           }
@@ -105,7 +105,7 @@ function App() {
         <Route
           path="/requests"
           element={
-            <ProtectedRoute allowedRoles={['admin', 'engineer', 'client']}>
+            <ProtectedRoute allowedRoles={['admin', 'engineer', 'contractor', 'client']}>
               <ConstructionRequests />
             </ProtectedRoute>
           }

@@ -157,7 +157,7 @@ const Login = () => {
           </div>
         </Link>
         <h2 className="text-2xl font-black text-[#123c69] dark:text-white tracking-tight">
-          GURI DHIS
+          BUILDEXA
         </h2>
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
           {t('login_subtitle', 'Sign in to access your construction management workspace')}

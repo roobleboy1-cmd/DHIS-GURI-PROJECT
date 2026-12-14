@@ -6,10 +6,10 @@ import { getWorkers, getWorkerById, registerWorker, updateWorker, updateAvailabi
 const router = Router();
 
 router.get('/', authenticate, getWorkers);
-router.get('/my-workers', authenticate, authorize('engineer'), getMyWorkers);
+router.get('/my-workers', authenticate, authorize('engineer', 'contractor'), getMyWorkers);
 router.get('/:id', authenticate, getWorkerById);
-router.post('/', authenticate, authorize('engineer'), registerWorker);
-router.put('/:id', authenticate, authorize('engineer', 'admin'), updateWorker);
+router.post('/', authenticate, authorize('engineer', 'contractor'), registerWorker);
+router.put('/:id', authenticate, authorize('engineer', 'contractor', 'admin'), updateWorker);
 router.patch('/availability', authenticate, authorize('worker'), updateAvailability);
 
 export default router;

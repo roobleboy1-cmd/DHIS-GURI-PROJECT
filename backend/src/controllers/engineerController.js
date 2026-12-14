@@ -1,37 +1,40 @@
-import { query } from '../config/database.js';
+import { User, EngineerProfile } from '../models/index.js';
 import { success, error as sendError, paginated } from '../utils/apiResponse.js';
+import { isValidId, serializeEngineerProfile } from '../utils/serialize.js';
 
 export const getAllEngineers = async (req, res, next) => {
   try {
-    const { page = 1, limit = 12, specialization, search } = req.query;
-    const offset = (page - 1) * limit;
-    const params = [];
-    const conditions = ["u.role = 'engineer'", "u.is_active = true"];
+    const { page = 1, limit = 10, specialization, verified, search } = req.query;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, parseInt(limit, 10) || 10);
 
-    if (specialization) { params.push(specialization); conditions.push(`ep.specialization = $${params.length}`); }
-    if (search) { params.push(`%${search}%`); conditions.push(`(u.full_name ILIKE $${params.length} OR ep.company_name ILIKE $${params.length})`); }
+    const activeUsers = await User.find({
+      role: 'engineer',
+      isActive: true,
+      ...(search ? { fullName: new RegExp(search, 'i') } : {}),
+    })
+      .select('_id')
+      .lean();
 
-    const whereClause = 'WHERE ' + conditions.join(' AND ');
+    const userIds = activeUsers.map((u) => u._id);
 
-    const countResult = await query(
-      `SELECT COUNT(*) FROM users u LEFT JOIN engineer_profiles ep ON u.id = ep.user_id ${whereClause}`, params
-    );
-    const total = parseInt(countResult.rows[0].count);
+    const filter = { userId: { $in: userIds } };
+    if (specialization) filter.specialization = new RegExp(specialization, 'i');
+    if (verified !== undefined && verified !== '') {
+      filter.isVerified = verified === 'true' || verified === true;
+    }
 
-    params.push(limit, offset);
-    const result = await query(
-      `SELECT u.id, u.full_name, u.email, u.phone, u.avatar_url,
-       ep.license_number, ep.specialization, ep.experience_years, ep.bio,
-       ep.company_name, ep.rating, ep.total_reviews, ep.is_verified
-       FROM users u
-       LEFT JOIN engineer_profiles ep ON u.id = ep.user_id
-       ${whereClause}
-       ORDER BY ep.rating DESC NULLS LAST
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params
-    );
+    const [total, profiles] = await Promise.all([
+      EngineerProfile.countDocuments(filter),
+      EngineerProfile.find(filter)
+        .populate('userId', 'fullName email phone avatarUrl isActive')
+        .sort({ rating: -1, createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+    ]);
 
-    return paginated(res, result.rows, page, limit, total);
+    return paginated(res, profiles.map(serializeEngineerProfile), pageNum, limitNum, total);
   } catch (err) {
     next(err);
   }
@@ -39,38 +42,21 @@ export const getAllEngineers = async (req, res, next) => {
 
 export const getEngineerById = async (req, res, next) => {
   try {
-    const result = await query(
-      `SELECT u.id, u.full_name, u.email, u.phone, u.avatar_url, u.created_at,
-       ep.license_number, ep.specialization, ep.experience_years, ep.bio,
-       ep.company_name, ep.rating, ep.total_reviews, ep.is_verified
-       FROM users u
-       LEFT JOIN engineer_profiles ep ON u.id = ep.user_id
-       WHERE u.id = $1 AND u.role = 'engineer'`,
-      [req.params.id]
-    );
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga injineerka ma saxna.', 400);
+    }
 
-    if (result.rows.length === 0) return sendError(res, 'Engineer not found.', 404);
+    const profile = await EngineerProfile.findOne({
+      $or: [{ _id: req.params.id }, { userId: req.params.id }],
+    })
+      .populate('userId', 'fullName email phone avatarUrl isActive')
+      .lean();
 
-    const projects = await query(
-      `SELECT COUNT(*)::int as total_projects FROM projects WHERE engineer_id = $1`,
-      [req.params.id]
-    );
+    if (!profile || !profile.userId) {
+      return sendError(res, 'Injineerka lama helin.', 404);
+    }
 
-    const reviews = await query(
-      `SELECT r.*, u.full_name as reviewer_name
-       FROM reviews r JOIN users u ON r.reviewer_id = u.id
-       WHERE r.reviewee_id = $1
-       ORDER BY r.created_at DESC LIMIT 10`,
-      [req.params.id]
-    );
-
-    const data = {
-      ...result.rows[0],
-      total_projects: projects.rows[0].total_projects,
-      reviews: reviews.rows
-    };
-
-    return success(res, data);
+    return success(res, serializeEngineerProfile(profile));
   } catch (err) {
     next(err);
   }
@@ -80,20 +66,22 @@ export const updateEngineerProfile = async (req, res, next) => {
   try {
     const { license_number, specialization, experience_years, bio, company_name } = req.body;
 
-    const result = await query(
-      `UPDATE engineer_profiles SET
-       license_number = COALESCE($1, license_number),
-       specialization = COALESCE($2, specialization),
-       experience_years = COALESCE($3, experience_years),
-       bio = COALESCE($4, bio),
-       company_name = COALESCE($5, company_name),
-       updated_at = NOW()
-       WHERE user_id = $6 RETURNING *`,
-      [license_number, specialization, experience_years, bio, company_name, req.user.id]
-    );
+    const updates = {};
+    if (license_number !== undefined) updates.licenseNumber = license_number;
+    if (specialization !== undefined) updates.specialization = specialization;
+    if (experience_years !== undefined) updates.experienceYears = Number(experience_years) || 0;
+    if (bio !== undefined) updates.bio = bio;
+    if (company_name !== undefined) updates.companyName = company_name;
 
-    if (result.rows.length === 0) return sendError(res, 'Engineer profile not found.', 404);
-    return success(res, result.rows[0], 'Profile updated.');
+    const profile = await EngineerProfile.findOneAndUpdate(
+      { userId: req.user.id },
+      { $set: updates },
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
+    )
+      .populate('userId', 'fullName email phone avatarUrl isActive')
+      .lean();
+
+    return success(res, serializeEngineerProfile(profile), 'Xogta injineerka waa la cusboonaysiiyay.');
   } catch (err) {
     next(err);
   }
@@ -101,13 +89,28 @@ export const updateEngineerProfile = async (req, res, next) => {
 
 export const verifyEngineer = async (req, res, next) => {
   try {
-    const { is_verified } = req.body;
-    const result = await query(
-      'UPDATE engineer_profiles SET is_verified = $1, updated_at = NOW() WHERE user_id = $2 RETURNING *',
-      [is_verified, req.params.id]
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga injineerka ma saxna.', 400);
+    }
+
+    const { is_verified = true } = req.body;
+    const profile = await EngineerProfile.findOneAndUpdate(
+      { $or: [{ _id: req.params.id }, { userId: req.params.id }] },
+      { $set: { isVerified: Boolean(is_verified) } },
+      { returnDocument: 'after' }
+    )
+      .populate('userId', 'fullName email phone avatarUrl isActive')
+      .lean();
+
+    if (!profile) {
+      return sendError(res, 'Injineerka lama helin.', 404);
+    }
+
+    return success(
+      res,
+      serializeEngineerProfile(profile),
+      `Injineerka waa la ${profile.isVerified ? 'xaqiijiyay' : 'ka noqday xaqiijinta'}.`
     );
-    if (result.rows.length === 0) return sendError(res, 'Engineer not found.', 404);
-    return success(res, result.rows[0], `Engineer ${is_verified ? 'verified' : 'unverified'}.`);
   } catch (err) {
     next(err);
   }

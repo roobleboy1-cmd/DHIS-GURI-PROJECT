@@ -1,37 +1,53 @@
 import bcrypt from 'bcryptjs';
-import { query } from '../config/database.js';
+import { User, WorkerProfile } from '../models/index.js';
 import { success, error as sendError, paginated } from '../utils/apiResponse.js';
+import { isValidId, serializeWorkerProfile } from '../utils/serialize.js';
 
 export const getWorkers = async (req, res, next) => {
   try {
-    const { page = 1, limit = 10, engineer_id, skill, availability } = req.query;
-    const offset = (page - 1) * limit;
-    const params = [];
-    const conditions = [];
+    const { page = 1, limit = 10, availability_status, skill, search } = req.query;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, parseInt(limit, 10) || 10);
 
-    if (engineer_id) { params.push(engineer_id); conditions.push(`wp.engineer_id = $${params.length}`); }
-    if (skill) { params.push(`%${skill}%`); conditions.push(`wp.skill ILIKE $${params.length}`); }
-    if (availability) { params.push(availability); conditions.push(`wp.availability_status = $${params.length}`); }
+    const activeUsers = await User.find({
+      role: 'worker',
+      isActive: true,
+      ...(search ? { fullName: new RegExp(search, 'i') } : {}),
+    })
+      .select('_id')
+      .lean();
 
-    const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+    const filter = { userId: { $in: activeUsers.map((u) => u._id) } };
+    if (availability_status) filter.availabilityStatus = availability_status;
+    if (skill) filter.skill = new RegExp(skill, 'i');
 
-    const countResult = await query(`SELECT COUNT(*) FROM worker_profiles wp ${whereClause}`, params);
-    const total = parseInt(countResult.rows[0].count);
+    const [total, workers] = await Promise.all([
+      WorkerProfile.countDocuments(filter),
+      WorkerProfile.find(filter)
+        .populate('userId', 'fullName email phone avatarUrl isActive')
+        .populate('supervisorId', 'fullName role')
+        .sort({ createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+    ]);
 
-    params.push(limit, offset);
-    const result = await query(
-      `SELECT wp.*, u.full_name, u.email, u.phone, u.avatar_url,
-       eng.full_name as engineer_name
-       FROM worker_profiles wp
-       JOIN users u ON wp.user_id = u.id
-       LEFT JOIN users eng ON wp.engineer_id = eng.id
-       ${whereClause}
-       ORDER BY wp.created_at DESC
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params
-    );
+    return paginated(res, workers.map(serializeWorkerProfile), pageNum, limitNum, total);
+  } catch (err) {
+    next(err);
+  }
+};
 
-    return paginated(res, result.rows, page, limit, total);
+export const getMyWorkers = async (req, res, next) => {
+  try {
+    const workers = await WorkerProfile.find({ supervisorId: req.user.id })
+      .populate('userId', 'fullName email phone avatarUrl isActive')
+      .populate('supervisorId', 'fullName role')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const active = workers.filter((w) => w.userId && w.userId.isActive);
+    return success(res, active.map(serializeWorkerProfile));
   } catch (err) {
     next(err);
   }
@@ -39,14 +55,22 @@ export const getWorkers = async (req, res, next) => {
 
 export const getWorkerById = async (req, res, next) => {
   try {
-    const result = await query(
-      `SELECT wp.*, u.full_name, u.email, u.phone, u.avatar_url
-       FROM worker_profiles wp JOIN users u ON wp.user_id = u.id
-       WHERE wp.id = $1`,
-      [req.params.id]
-    );
-    if (result.rows.length === 0) return sendError(res, 'Worker not found.', 404);
-    return success(res, result.rows[0]);
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga shaqaalaha ma saxna.', 400);
+    }
+
+    const wp = await WorkerProfile.findOne({
+      $or: [{ _id: req.params.id }, { userId: req.params.id }],
+    })
+      .populate('userId', 'fullName email phone avatarUrl isActive')
+      .populate('supervisorId', 'fullName role')
+      .lean();
+
+    if (!wp || !wp.userId) {
+      return sendError(res, 'Shaqaalaha lama helin.', 404);
+    }
+
+    return success(res, serializeWorkerProfile(wp));
   } catch (err) {
     next(err);
   }
@@ -55,28 +79,40 @@ export const getWorkerById = async (req, res, next) => {
 export const registerWorker = async (req, res, next) => {
   try {
     const { full_name, email, phone, password, skill, experience_years, daily_rate } = req.body;
+    const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const existing = await query('SELECT id FROM users WHERE email = $1', [email]);
-    if (existing.rows.length > 0) return sendError(res, 'Email already exists.', 409);
+    const existing = await User.findOne({ email: normalizedEmail }).lean();
+    if (existing) {
+      return sendError(res, 'Isticmaale leh email-kan hore ayuu u jiraa.', 409);
+    }
 
     const salt = await bcrypt.genSalt(10);
-    const password_hash = await bcrypt.hash(password || 'Worker@123', salt);
+    const passwordHash = await bcrypt.hash(password || 'Worker@123', salt);
 
-    const userResult = await query(
-      `INSERT INTO users (full_name, email, phone, password_hash, role)
-       VALUES ($1,$2,$3,$4,'worker') RETURNING id, full_name, email, phone, role`,
-      [full_name, email, phone, password_hash]
-    );
+    const user = await User.create({
+      fullName: full_name,
+      email: normalizedEmail,
+      phone: phone || null,
+      passwordHash,
+      role: 'worker',
+      isActive: true,
+    });
 
-    const user = userResult.rows[0];
+    const wp = await WorkerProfile.create({
+      userId: user._id,
+      supervisorId: req.user.id,
+      skill: skill || 'Shaqaale Guud',
+      experienceYears: Number(experience_years) || 0,
+      dailyRate: Number(daily_rate) || 0,
+      availabilityStatus: 'available',
+    });
 
-    const wpResult = await query(
-      `INSERT INTO worker_profiles (user_id, engineer_id, skill, experience_years, daily_rate)
-       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [user.id, req.user.id, skill, experience_years || 0, daily_rate || 0]
-    );
+    const populated = await WorkerProfile.findById(wp._id)
+      .populate('userId', 'fullName email phone avatarUrl isActive')
+      .populate('supervisorId', 'fullName role')
+      .lean();
 
-    return success(res, { user, profile: wpResult.rows[0] }, 'Worker registered.', 201);
+    return success(res, serializeWorkerProfile(populated), 'Shaqaalaha si guul leh ayaa loo diiwaangeliyay.', 201);
   } catch (err) {
     next(err);
   }
@@ -84,23 +120,39 @@ export const registerWorker = async (req, res, next) => {
 
 export const updateWorker = async (req, res, next) => {
   try {
-    const { skill, experience_years, daily_rate } = req.body;
-
-    const wp = await query('SELECT * FROM worker_profiles WHERE id = $1', [req.params.id]);
-    if (wp.rows.length === 0) return sendError(res, 'Worker not found.', 404);
-    if (wp.rows[0].engineer_id !== req.user.id && req.user.role !== 'admin') {
-      return sendError(res, 'Not authorized to update this worker.', 403);
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga shaqaalaha ma saxna.', 400);
     }
 
-    const result = await query(
-      `UPDATE worker_profiles SET
-       skill = COALESCE($1, skill), experience_years = COALESCE($2, experience_years),
-       daily_rate = COALESCE($3, daily_rate), updated_at = NOW()
-       WHERE id = $4 RETURNING *`,
-      [skill, experience_years, daily_rate, req.params.id]
-    );
+    const { skill, experience_years, daily_rate, availability_status } = req.body;
+    const existing = await WorkerProfile.findOne({
+      $or: [{ _id: req.params.id }, { userId: req.params.id }],
+    });
 
-    return success(res, result.rows[0], 'Worker updated.');
+    if (!existing) {
+      return sendError(res, 'Shaqaalaha lama helin.', 404);
+    }
+
+    if (
+      req.user.role !== 'admin' &&
+      existing.supervisorId &&
+      existing.supervisorId.toString() !== req.user.id
+    ) {
+      return sendError(res, 'Ma lihid rukhsad aad ku wax ka beddesho shaqaalahan.', 403);
+    }
+
+    if (skill !== undefined) existing.skill = skill;
+    if (experience_years !== undefined) existing.experienceYears = Number(experience_years) || 0;
+    if (daily_rate !== undefined) existing.dailyRate = Number(daily_rate) || 0;
+    if (availability_status !== undefined) existing.availabilityStatus = availability_status;
+    await existing.save();
+
+    const populated = await WorkerProfile.findById(existing._id)
+      .populate('userId', 'fullName email phone avatarUrl isActive')
+      .populate('supervisorId', 'fullName role')
+      .lean();
+
+    return success(res, serializeWorkerProfile(populated), 'Xogta shaqaalaha waa la cusboonaysiiyay.');
   } catch (err) {
     next(err);
   }
@@ -109,37 +161,20 @@ export const updateWorker = async (req, res, next) => {
 export const updateAvailability = async (req, res, next) => {
   try {
     const { availability_status } = req.body;
-    const result = await query(
-      `UPDATE worker_profiles SET availability_status = $1, updated_at = NOW()
-       WHERE user_id = $2 RETURNING *`,
-      [availability_status, req.user.id]
-    );
-    if (result.rows.length === 0) return sendError(res, 'Worker profile not found.', 404);
-    return success(res, result.rows[0], 'Availability updated.');
-  } catch (err) {
-    next(err);
-  }
-};
+    const wp = await WorkerProfile.findOneAndUpdate(
+      { userId: req.user.id },
+      { $set: { availabilityStatus: availability_status } },
+      { returnDocument: 'after' }
+    )
+      .populate('userId', 'fullName email phone avatarUrl isActive')
+      .populate('supervisorId', 'fullName role')
+      .lean();
 
-export const getMyWorkers = async (req, res, next) => {
-  try {
-    const { page = 1, limit = 10 } = req.query;
-    const offset = (page - 1) * limit;
+    if (!wp) {
+      return sendError(res, 'Xogta shaqaalaha lama helin.', 404);
+    }
 
-    const countResult = await query(
-      'SELECT COUNT(*) FROM worker_profiles WHERE engineer_id = $1', [req.user.id]
-    );
-    const total = parseInt(countResult.rows[0].count);
-
-    const result = await query(
-      `SELECT wp.*, u.full_name, u.email, u.phone, u.avatar_url
-       FROM worker_profiles wp JOIN users u ON wp.user_id = u.id
-       WHERE wp.engineer_id = $1
-       ORDER BY wp.created_at DESC LIMIT $2 OFFSET $3`,
-      [req.user.id, limit, offset]
-    );
-
-    return paginated(res, result.rows, page, limit, total);
+    return success(res, serializeWorkerProfile(wp), 'Xaaladda diyaar-ahaanshaha waa la cusboonaysiiyay.');
   } catch (err) {
     next(err);
   }

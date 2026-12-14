@@ -23,6 +23,7 @@ import api from '../../api/axios';
 
 const Navbar = () => {
   const { user, isAuthenticated, logout } = useAuth();
+  const { isSomali } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -50,10 +51,10 @@ const Navbar = () => {
   };
 
   const navLinks = [
-    { name: 'Home', path: '/' },
-    { name: 'Houses', path: '/houses' },
-    { name: 'Designs', path: '/designs' },
-    { name: 'Engineers', path: '/engineers' },
+    { name: isSomali ? 'Bogga Hore' : 'Home', path: '/' },
+    { name: isSomali ? 'Guryaha' : 'Houses', path: '/houses' },
+    { name: isSomali ? 'Naqshadaha' : 'Designs', path: '/designs' },
+    { name: isSomali ? 'Injineerrada' : 'Engineers', path: '/engineers' },
   ];
 
   const isActive = (path) => {
@@ -71,9 +72,9 @@ const Navbar = () => {
               <Building2 className="w-6 h-6" />
             </div>
             <div className="flex flex-col">
-              <span className="font-extrabold text-lg tracking-wider text-white">GURI DHIS</span>
+              <span className="font-extrabold text-lg tracking-wider text-white">BUILDEXA</span>
               <span className="text-[10px] text-orange-300 font-medium tracking-tight -mt-1">
-                Construction Management
+                House Construction & Project Management
               </span>
             </div>
           </Link>

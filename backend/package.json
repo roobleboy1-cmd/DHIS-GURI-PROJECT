@@ -1,25 +1,23 @@
 {
-  "name": "guri-dhis-backend",
+  "name": "buildexa-backend",
   "version": "1.0.0",
-  "description": "GURI DHIS House Construction Management System Backend API",
+  "description": "BUILDEXA - House Construction & Project Management System Backend API",
   "main": "src/server.js",
   "type": "module",
   "scripts": {
     "dev": "nodemon src/server.js",
-    "start": "node src/server.js",
-    "db:init": "node src/config/initDb.js",
-    "db:online-init": "node src/config/initOnlineDb.js"
+    "start": "node src/server.js"
   },
   "keywords": [
     "express",
-    "postgresql",
+    "mongodb",
+    "mongoose",
     "construction-management",
-    "guri-dhis"
+    "buildexa"
   ],
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@electric-sql/pglite": "^0.5.9",
     "bcryptjs": "^2.4.3",
     "cloudinary": "^2.11.0",
     "cors": "^2.8.5",
@@ -27,8 +25,8 @@
     "express": "^4.19.2",
     "express-validator": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
+    "mongoose": "^9.13.4",
     "multer": "^2.4.0",
-    "pg": "^8.12.0",
     "serverless-http": "^4.0.0"
   },
   "devDependencies": {

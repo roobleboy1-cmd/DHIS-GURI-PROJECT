@@ -1,15 +1,22 @@
-import { query } from '../config/database.js';
+import { Favorite, House } from '../models/index.js';
 import { success, error as sendError } from '../utils/apiResponse.js';
+import { isValidId, serializeHouse } from '../utils/serialize.js';
 
 export const getMyFavorites = async (req, res, next) => {
   try {
-    const result = await query(
-      `SELECT f.id as favorite_id, f.created_at as favorited_at, h.*
-       FROM favorites f JOIN houses h ON f.house_id = h.id
-       WHERE f.user_id = $1 ORDER BY f.created_at DESC`,
-      [req.user.id]
-    );
-    return success(res, result.rows);
+    const favs = await Favorite.find({ userId: req.user.id })
+      .populate('houseId')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const items = favs
+      .filter((f) => f.houseId)
+      .map((f) => ({
+        favorite_id: f._id.toString(),
+        ...serializeHouse(f.houseId),
+      }));
+
+    return success(res, items);
   } catch (err) {
     next(err);
   }
@@ -17,23 +24,23 @@ export const getMyFavorites = async (req, res, next) => {
 
 export const addFavorite = async (req, res, next) => {
   try {
-    const { house_id } = req.body;
+    const houseId = req.body.house_id || req.params.houseId;
+    if (!isValidId(houseId)) {
+      return sendError(res, 'Aqoonsiga guriga ma saxna.', 400);
+    }
 
-    const house = await query('SELECT id FROM houses WHERE id = $1', [house_id]);
-    if (house.rows.length === 0) return sendError(res, 'House not found.', 404);
+    const house = await House.findById(houseId).lean();
+    if (!house) {
+      return sendError(res, 'Guriga lama helin.', 404);
+    }
 
-    const existing = await query(
-      'SELECT id FROM favorites WHERE user_id = $1 AND house_id = $2',
-      [req.user.id, house_id]
-    );
-    if (existing.rows.length > 0) return sendError(res, 'Already in favorites.', 409);
+    const fav = await Favorite.findOneAndUpdate(
+      { userId: req.user.id, houseId },
+      { $setOnInsert: { userId: req.user.id, houseId } },
+      { upsert: true, returnDocument: 'after' }
+    ).lean();
 
-    const result = await query(
-      'INSERT INTO favorites (user_id, house_id) VALUES ($1,$2) RETURNING *',
-      [req.user.id, house_id]
-    );
-
-    return success(res, result.rows[0], 'Added to favorites.', 201);
+    return success(res, fav, 'Guriga waxaa lagu daray liiska kuwa aad jeceshahay.', 201);
   } catch (err) {
     next(err);
   }
@@ -41,12 +48,13 @@ export const addFavorite = async (req, res, next) => {
 
 export const removeFavorite = async (req, res, next) => {
   try {
-    const result = await query(
-      'DELETE FROM favorites WHERE user_id = $1 AND house_id = $2 RETURNING id',
-      [req.user.id, req.params.houseId]
-    );
-    if (result.rows.length === 0) return sendError(res, 'Favorite not found.', 404);
-    return success(res, null, 'Removed from favorites.');
+    const houseId = req.params.houseId;
+    if (!isValidId(houseId)) {
+      return sendError(res, 'Aqoonsiga guriga ma saxna.', 400);
+    }
+
+    await Favorite.deleteOne({ userId: req.user.id, houseId });
+    return success(res, null, 'Guriga waa laga saaray liiska kuwa aad jeceshahay.');
   } catch (err) {
     next(err);
   }
@@ -54,11 +62,13 @@ export const removeFavorite = async (req, res, next) => {
 
 export const checkFavorite = async (req, res, next) => {
   try {
-    const result = await query(
-      'SELECT id FROM favorites WHERE user_id = $1 AND house_id = $2',
-      [req.user.id, req.params.houseId]
-    );
-    return success(res, { isFavorited: result.rows.length > 0 });
+    const houseId = req.params.houseId;
+    if (!isValidId(houseId)) {
+      return sendError(res, 'Aqoonsiga guriga ma saxna.', 400);
+    }
+
+    const exists = await Favorite.exists({ userId: req.user.id, houseId });
+    return success(res, { is_favorite: Boolean(exists) });
   } catch (err) {
     next(err);
   }

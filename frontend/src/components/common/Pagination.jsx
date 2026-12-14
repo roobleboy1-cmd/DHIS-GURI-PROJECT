@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useLanguage } from '../../context/LanguageContext';
 
 const Pagination = ({
   currentPage = 1,
@@ -8,19 +9,28 @@ const Pagination = ({
   totalItems,
   itemsPerPage,
 }) => {
+  const { isSomali } = useLanguage();
   if (totalPages <= 1) return null;
 
   return (
     <div className="flex flex-col sm:flex-row items-center justify-between gap-4 py-4 px-2">
-      <div className="text-xs text-slate-500">
+      <div className="text-xs text-slate-500 dark:text-slate-400">
         {totalItems ? (
-          <>
-            Showing <span className="font-medium">{Math.min((currentPage - 1) * itemsPerPage + 1, totalItems)}</span> to{' '}
-            <span className="font-medium">{Math.min(currentPage * itemsPerPage, totalItems)}</span> of{' '}
-            <span className="font-medium">{totalItems}</span> results
-          </>
+          isSomali ? (
+            <>
+              Waxaa muuqda <span className="font-medium">{Math.min((currentPage - 1) * itemsPerPage + 1, totalItems)}</span> ilaa{' '}
+              <span className="font-medium">{Math.min(currentPage * itemsPerPage, totalItems)}</span> oo ka mid ah{' '}
+              <span className="font-medium">{totalItems}</span> natiijo
+            </>
+          ) : (
+            <>
+              Showing <span className="font-medium">{Math.min((currentPage - 1) * itemsPerPage + 1, totalItems)}</span> to{' '}
+              <span className="font-medium">{Math.min(currentPage * itemsPerPage, totalItems)}</span> of{' '}
+              <span className="font-medium">{totalItems}</span> results
+            </>
+          )
         ) : (
-          <span>Page {currentPage} of {totalPages}</span>
+          <span>{isSomali ? `Bogga ${currentPage} ee ${totalPages}` : `Page ${currentPage} of ${totalPages}`}</span>
         )}
       </div>
 
@@ -28,8 +38,8 @@ const Pagination = ({
         <button
           onClick={() => onPageChange(currentPage - 1)}
           disabled={currentPage <= 1}
-          className="inline-flex items-center justify-center p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          aria-label="Previous page"
+          className="inline-flex items-center justify-center p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          aria-label={isSomali ? 'Bogga hore' : 'Previous page'}
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
@@ -49,7 +59,7 @@ const Pagination = ({
                     className={`min-w-8 h-8 px-2 text-xs font-medium rounded-lg transition-colors ${
                       currentPage === page
                         ? 'bg-primary text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-slate-100'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
                     {page}
@@ -62,8 +72,8 @@ const Pagination = ({
         <button
           onClick={() => onPageChange(currentPage + 1)}
           disabled={currentPage >= totalPages}
-          className="inline-flex items-center justify-center p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          aria-label="Next page"
+          className="inline-flex items-center justify-center p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          aria-label={isSomali ? 'Bogga xiga' : 'Next page'}
         >
           <ChevronRight className="w-4 h-4" />
         </button>

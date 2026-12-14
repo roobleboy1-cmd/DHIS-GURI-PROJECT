@@ -1,25 +1,47 @@
-import { query } from '../config/database.js';
+import { Project, ProjectDocument, ProjectWorker } from '../models/index.js';
 import { success, error as sendError } from '../utils/apiResponse.js';
+import { isValidId, serializeDocument, toIdString } from '../utils/serialize.js';
 
 export const getProjectDocuments = async (req, res, next) => {
   try {
-    const projectId = req.params.projectId;
-    let whereExtra = '';
-
-    // Workers and clients can only see public documents
-    if (req.user.role === 'worker' || req.user.role === 'client') {
-      whereExtra = ' AND (pd.is_public = true)';
+    if (!isValidId(req.params.projectId)) {
+      return sendError(res, 'Aqoonsiga mashruuca ma saxna.', 400);
     }
 
-    const result = await query(
-      `SELECT pd.*, u.full_name as uploaded_by_name
-       FROM project_documents pd JOIN users u ON pd.uploaded_by = u.id
-       WHERE pd.project_id = $1${whereExtra}
-       ORDER BY pd.created_at DESC`,
-      [projectId]
-    );
+    const project = await Project.findById(req.params.projectId).lean();
+    if (!project) {
+      return sendError(res, 'Mashruuca lama helin.', 404);
+    }
 
-    return success(res, result.rows);
+    const filter = { projectId: project._id };
+
+    if (req.user.role === 'client') {
+      if (toIdString(project.clientId) !== req.user.id) {
+        return sendError(res, 'Ma lihid rukhsad aad ku aragto dukumiintiyada mashruucan.', 403);
+      }
+      filter.isPublic = true;
+    } else if (req.user.role === 'worker') {
+      const assigned = await ProjectWorker.exists({
+        projectId: project._id,
+        workerId: req.user.id,
+        status: 'active',
+      });
+      if (!assigned) {
+        return sendError(res, 'Uma lihid rukhsad dukumiintiyada mashruuc aadan ka tirsanayn.', 403);
+      }
+      filter.isPublic = true;
+    } else if (req.user.role === 'engineer' && toIdString(project.engineerId) !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku aragto dukumiintiyada mashruucan.', 403);
+    } else if (req.user.role === 'contractor' && toIdString(project.contractorId) !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku aragto dukumiintiyada mashruucan.', 403);
+    }
+
+    const docs = await ProjectDocument.find(filter)
+      .populate('uploadedBy', 'fullName')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return success(res, docs.map(serializeDocument));
   } catch (err) {
     next(err);
   }
@@ -27,15 +49,35 @@ export const getProjectDocuments = async (req, res, next) => {
 
 export const addDocument = async (req, res, next) => {
   try {
+    if (!isValidId(req.params.projectId)) {
+      return sendError(res, 'Aqoonsiga mashruuca ma saxna.', 400);
+    }
+
+    const project = await Project.findById(req.params.projectId).lean();
+    if (!project) {
+      return sendError(res, 'Mashruuca lama helin.', 404);
+    }
+
+    if (req.user.role === 'engineer' && toIdString(project.engineerId) !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad dukumiinti ugu darto mashruucan.', 403);
+    }
+
     const { title, document_type, file_url, description, is_public } = req.body;
+    const doc = await ProjectDocument.create({
+      projectId: project._id,
+      uploadedBy: req.user.id,
+      title,
+      documentType: document_type || null,
+      fileUrl: file_url || null,
+      description: description || null,
+      isPublic: Boolean(is_public),
+    });
 
-    const result = await query(
-      `INSERT INTO project_documents (project_id, uploaded_by, title, document_type, file_url, description, is_public)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [req.params.projectId, req.user.id, title, document_type, file_url, description, is_public || false]
-    );
+    const populated = await ProjectDocument.findById(doc._id)
+      .populate('uploadedBy', 'fullName')
+      .lean();
 
-    return success(res, result.rows[0], 'Document added.', 201);
+    return success(res, serializeDocument(populated), 'Dukumiintiga si guul leh ayaa loo geliyay.', 201);
   } catch (err) {
     next(err);
   }
@@ -43,19 +85,32 @@ export const addDocument = async (req, res, next) => {
 
 export const updateDocument = async (req, res, next) => {
   try {
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga dukumiintiga ma saxna.', 400);
+    }
+
+    const existing = await ProjectDocument.findById(req.params.id);
+    if (!existing) {
+      return sendError(res, 'Dukumiintiga lama helin.', 404);
+    }
+
+    if (req.user.role !== 'admin' && existing.uploadedBy.toString() !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku beddesho dukumiintigan.', 403);
+    }
+
     const { title, document_type, file_url, description, is_public } = req.body;
+    if (title !== undefined) existing.title = title;
+    if (document_type !== undefined) existing.documentType = document_type;
+    if (file_url !== undefined) existing.fileUrl = file_url;
+    if (description !== undefined) existing.description = description;
+    if (is_public !== undefined) existing.isPublic = Boolean(is_public);
+    await existing.save();
 
-    const result = await query(
-      `UPDATE project_documents SET
-       title = COALESCE($1,title), document_type = COALESCE($2,document_type),
-       file_url = COALESCE($3,file_url), description = COALESCE($4,description),
-       is_public = COALESCE($5,is_public)
-       WHERE id = $6 RETURNING *`,
-      [title, document_type, file_url, description, is_public, req.params.id]
-    );
+    const populated = await ProjectDocument.findById(existing._id)
+      .populate('uploadedBy', 'fullName')
+      .lean();
 
-    if (result.rows.length === 0) return sendError(res, 'Document not found.', 404);
-    return success(res, result.rows[0], 'Document updated.');
+    return success(res, serializeDocument(populated), 'Dukumiintiga waa la cusboonaysiiyay.');
   } catch (err) {
     next(err);
   }
@@ -63,9 +118,21 @@ export const updateDocument = async (req, res, next) => {
 
 export const deleteDocument = async (req, res, next) => {
   try {
-    const result = await query('DELETE FROM project_documents WHERE id = $1 RETURNING id, title', [req.params.id]);
-    if (result.rows.length === 0) return sendError(res, 'Document not found.', 404);
-    return success(res, result.rows[0], 'Document deleted.');
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga dukumiintiga ma saxna.', 400);
+    }
+
+    const existing = await ProjectDocument.findById(req.params.id);
+    if (!existing) {
+      return sendError(res, 'Dukumiintiga lama helin.', 404);
+    }
+
+    if (req.user.role !== 'admin' && existing.uploadedBy.toString() !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku tirtirto dukumiintigan.', 403);
+    }
+
+    await existing.deleteOne();
+    return success(res, null, 'Dukumiintiga waa la tirtiray.');
   } catch (err) {
     next(err);
   }

@@ -86,6 +86,18 @@ const Sidebar = ({ isOpen, onClose }) => {
     { name: t('nav_profile', 'Profile & Settings'), path: '/profile', icon: UserCog },
   ];
 
+  const contractorMenu = [
+    { name: t('nav_dashboard', 'Dashboard'), path: '/dashboard', icon: LayoutDashboard },
+    { name: t('nav_projects', 'Projects'), path: '/projects', icon: FolderKanban },
+    { name: t('nav_workers', 'Workers'), path: '/workers', icon: HardHat },
+    { name: t('nav_requests', 'Construction Requests'), path: '/requests', icon: ClipboardList },
+    { name: t('nav_houses', 'Houses'), path: '/houses', icon: Building2 },
+    { name: t('nav_designs', 'House Designs'), path: '/designs', icon: Compass },
+    { name: t('nav_reviews', 'Reviews'), path: '/reviews', icon: Star },
+    { name: t('nav_notifications', 'Notifications'), path: '/notifications', icon: Bell, badge: unreadCount },
+    { name: t('nav_profile', 'Profile & Settings'), path: '/profile', icon: UserCog },
+  ];
+
   const clientMenu = [
     { name: t('nav_dashboard', 'Dashboard'), path: '/dashboard', icon: LayoutDashboard },
     { name: t('nav_houses', 'Houses'), path: '/houses', icon: Building2 },
@@ -119,6 +131,8 @@ const Sidebar = ({ isOpen, onClose }) => {
     ? guestMenu
     : role === 'admin'
     ? adminMenu
+    : role === 'contractor'
+    ? contractorMenu
     : role === 'engineer'
     ? engineerMenu
     : role === 'worker'
@@ -139,10 +153,10 @@ const Sidebar = ({ isOpen, onClose }) => {
           </div>
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="font-black text-base tracking-wider text-white">GURI DHIS</span>
+              <span className="font-black text-base tracking-wider text-white">BUILDEXA</span>
             </div>
             <span className="text-[10px] font-semibold tracking-wider uppercase text-orange-400 block -mt-0.5">
-              {t('constructionERP', 'Construction ERP')}
+              {t('constructionERP', 'Project Management')}
             </span>
           </div>
         </Link>

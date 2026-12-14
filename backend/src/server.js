@@ -3,6 +3,7 @@ import cors from 'cors';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { env } from './config/env.js';
+import { connectMongoDB } from './config/mongodb.js';
 import errorHandler from './middleware/errorHandler.js';
 
 import authRoutes from './routes/auth.js';
@@ -10,6 +11,7 @@ import userRoutes from './routes/users.js';
 import houseRoutes from './routes/houses.js';
 import designRoutes from './routes/designs.js';
 import engineerRoutes from './routes/engineers.js';
+import contractorRoutes from './routes/contractors.js';
 import workerRoutes from './routes/workers.js';
 import requestRoutes from './routes/requests.js';
 import projectRoutes from './routes/projects.js';
@@ -31,11 +33,28 @@ const app = express();
 // Trust reverse proxies (Render, Vercel, Railway, Cloudflare, AWS)
 app.set('trust proxy', 1);
 
-// CORS configuration for online and local access
+// CORS configuration restricted to configured frontend origin and local development
+const allowedOrigins = new Set(
+  [
+    env.FRONTEND_URL,
+    'http://localhost:5174',
+    'http://localhost:5173',
+    'http://localhost:4173',
+    'http://127.0.0.1:5174',
+    'http://127.0.0.1:5173',
+  ]
+    .filter(Boolean)
+    .map((o) => o.replace(/\/$/, ''))
+);
+
 app.use(cors({
   origin: (origin, callback) => {
-    // Reflect origin to allow any frontend domain (Cloudflare tunnel, Vercel, Netlify, localhost)
-    callback(null, origin || true);
+    if (!origin) return callback(null, true);
+    const normalized = origin.replace(/\/$/, '');
+    if (allowedOrigins.has(normalized)) {
+      return callback(null, true);
+    }
+    return callback(new Error('Origin-kan looma oggola (CORS).'));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -60,6 +79,7 @@ app.use('/api/users', userRoutes);
 app.use('/api/houses', houseRoutes);
 app.use('/api/designs', designRoutes);
 app.use('/api/engineers', engineerRoutes);
+app.use('/api/contractors', contractorRoutes);
 app.use('/api/workers', workerRoutes);
 app.use('/api/requests', requestRoutes);
 app.use('/api/projects', projectRoutes);
@@ -75,7 +95,7 @@ app.use('/api/upload', uploadRoutes);
 // Root route
 app.get('/', (req, res) => {
   res.json({
-    name: 'GURI DHIS - Construction ERP & House Management API',
+    name: 'BUILDEXA - House Construction & Project Management API',
     status: 'online',
     version: '1.0.0',
     documentation: '/api/health',
@@ -98,8 +118,12 @@ const PORT = Number(process.env.PORT) || Number(env.PORT) || 5001;
 const HOST = '0.0.0.0';
 
 if (!process.env.NETLIFY && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  connectMongoDB().catch((err) => {
+    console.warn('[MongoDB Atlas] Startup connection deferred:', err.message);
+  });
+
   app.listen(PORT, HOST, () => {
-    console.log(`[GURI DHIS Server] listening on http://${HOST}:${PORT}`);
+    console.log(`[BUILDEXA Server] listening on http://${HOST}:${PORT}`);
     console.log(`[Environment] ${env.NODE_ENV}`);
   });
 }

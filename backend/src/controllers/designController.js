@@ -1,34 +1,33 @@
-import { query } from '../config/database.js';
+import { HouseDesign } from '../models/index.js';
 import { success, error as sendError, paginated } from '../utils/apiResponse.js';
+import { isValidId, serializeDesign } from '../utils/serialize.js';
 
 export const getDesigns = async (req, res, next) => {
   try {
-    const { page = 1, limit = 12, house_id, design_type, search } = req.query;
-    const offset = (page - 1) * limit;
-    const params = [];
-    const conditions = [];
+    const { page = 1, limit = 10, house_id, design_type, search } = req.query;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, parseInt(limit, 10) || 10);
 
-    if (house_id) { params.push(house_id); conditions.push(`d.house_id = $${params.length}`); }
-    if (design_type) { params.push(design_type); conditions.push(`d.design_type = $${params.length}`); }
-    if (search) { params.push(`%${search}%`); conditions.push(`(d.title ILIKE $${params.length} OR d.description ILIKE $${params.length})`); }
+    const filter = {};
+    if (house_id && isValidId(house_id)) filter.houseId = house_id;
+    if (design_type) filter.designType = new RegExp(design_type, 'i');
+    if (search) {
+      const regex = new RegExp(search, 'i');
+      filter.$or = [{ title: regex }, { description: regex }];
+    }
 
-    const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+    const [total, designs] = await Promise.all([
+      HouseDesign.countDocuments(filter),
+      HouseDesign.find(filter)
+        .populate('houseId', 'title')
+        .populate('createdBy', 'fullName')
+        .sort({ createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+    ]);
 
-    const countResult = await query(`SELECT COUNT(*) FROM house_designs d ${whereClause}`, params);
-    const total = parseInt(countResult.rows[0].count);
-
-    params.push(limit, offset);
-    const result = await query(
-      `SELECT d.*, h.title as house_title
-       FROM house_designs d
-       LEFT JOIN houses h ON d.house_id = h.id
-       ${whereClause}
-       ORDER BY d.created_at DESC
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params
-    );
-
-    return paginated(res, result.rows, page, limit, total);
+    return paginated(res, designs.map(serializeDesign), pageNum, limitNum, total);
   } catch (err) {
     next(err);
   }
@@ -36,15 +35,20 @@ export const getDesigns = async (req, res, next) => {
 
 export const getDesignById = async (req, res, next) => {
   try {
-    const result = await query(
-      `SELECT d.*, h.title as house_title, h.location as house_location
-       FROM house_designs d
-       LEFT JOIN houses h ON d.house_id = h.id
-       WHERE d.id = $1`,
-      [req.params.id]
-    );
-    if (result.rows.length === 0) return sendError(res, 'Design not found.', 404);
-    return success(res, result.rows[0]);
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga naqshadda ma saxna.', 400);
+    }
+
+    const design = await HouseDesign.findById(req.params.id)
+      .populate('houseId', 'title')
+      .populate('createdBy', 'fullName')
+      .lean();
+
+    if (!design) {
+      return sendError(res, 'Naqshadda lama helin.', 404);
+    }
+
+    return success(res, serializeDesign(design));
   } catch (err) {
     next(err);
   }
@@ -54,13 +58,23 @@ export const createDesign = async (req, res, next) => {
   try {
     const { house_id, title, description, design_type, image_url, file_url, estimated_cost } = req.body;
 
-    const result = await query(
-      `INSERT INTO house_designs (house_id, title, description, design_type, image_url, file_url, estimated_cost, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [house_id, title, description, design_type, image_url, file_url, estimated_cost || 0, req.user.id]
-    );
+    const design = await HouseDesign.create({
+      houseId: house_id && isValidId(house_id) ? house_id : null,
+      title,
+      description: description || null,
+      designType: design_type || null,
+      imageUrl: image_url || null,
+      fileUrl: file_url || null,
+      estimatedCost: Number(estimated_cost) || 0,
+      createdBy: req.user.id,
+    });
 
-    return success(res, result.rows[0], 'Design created.', 201);
+    const populated = await HouseDesign.findById(design._id)
+      .populate('houseId', 'title')
+      .populate('createdBy', 'fullName')
+      .lean();
+
+    return success(res, serializeDesign(populated), 'Naqshadda si guul leh ayaa loo abuuray.', 201);
   } catch (err) {
     next(err);
   }
@@ -68,20 +82,34 @@ export const createDesign = async (req, res, next) => {
 
 export const updateDesign = async (req, res, next) => {
   try {
-    const { title, description, design_type, image_url, file_url, estimated_cost } = req.body;
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga naqshadda ma saxna.', 400);
+    }
 
-    const result = await query(
-      `UPDATE house_designs SET
-       title = COALESCE($1,title), description = COALESCE($2,description),
-       design_type = COALESCE($3,design_type), image_url = COALESCE($4,image_url),
-       file_url = COALESCE($5,file_url), estimated_cost = COALESCE($6,estimated_cost),
-       updated_at = NOW()
-       WHERE id = $7 RETURNING *`,
-      [title, description, design_type, image_url, file_url, estimated_cost, req.params.id]
-    );
+    const { house_id, title, description, design_type, image_url, file_url, estimated_cost } = req.body;
+    const updates = {};
+    if (house_id !== undefined) updates.houseId = house_id && isValidId(house_id) ? house_id : null;
+    if (title !== undefined) updates.title = title;
+    if (description !== undefined) updates.description = description;
+    if (design_type !== undefined) updates.designType = design_type;
+    if (image_url !== undefined) updates.imageUrl = image_url;
+    if (file_url !== undefined) updates.fileUrl = file_url;
+    if (estimated_cost !== undefined) updates.estimatedCost = Number(estimated_cost);
 
-    if (result.rows.length === 0) return sendError(res, 'Design not found.', 404);
-    return success(res, result.rows[0], 'Design updated.');
+    const design = await HouseDesign.findByIdAndUpdate(
+      req.params.id,
+      { $set: updates },
+      { returnDocument: 'after' }
+    )
+      .populate('houseId', 'title')
+      .populate('createdBy', 'fullName')
+      .lean();
+
+    if (!design) {
+      return sendError(res, 'Naqshadda lama helin.', 404);
+    }
+
+    return success(res, serializeDesign(design), 'Naqshadda waa la cusboonaysiiyay.');
   } catch (err) {
     next(err);
   }
@@ -89,9 +117,16 @@ export const updateDesign = async (req, res, next) => {
 
 export const deleteDesign = async (req, res, next) => {
   try {
-    const result = await query('DELETE FROM house_designs WHERE id = $1 RETURNING id, title', [req.params.id]);
-    if (result.rows.length === 0) return sendError(res, 'Design not found.', 404);
-    return success(res, result.rows[0], 'Design deleted.');
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga naqshadda ma saxna.', 400);
+    }
+
+    const design = await HouseDesign.findByIdAndDelete(req.params.id).lean();
+    if (!design) {
+      return sendError(res, 'Naqshadda lama helin.', 404);
+    }
+
+    return success(res, serializeDesign(design), 'Naqshadda waa la tirtiray.');
   } catch (err) {
     next(err);
   }

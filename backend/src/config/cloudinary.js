@@ -29,7 +29,7 @@ export const isCloudinaryConfigured = () => {
  * @param {string} folder - Target folder in Cloudinary
  * @returns {Promise<Object>} - Cloudinary upload result
  */
-export const uploadBufferToCloudinary = (buffer, folder = 'guridhis/houses') => {
+export const uploadBufferToCloudinary = (buffer, folder = 'buildexa/houses') => {
   return new Promise((resolve, reject) => {
     if (!isCloudinaryConfigured()) {
       return reject(new Error('Cloudinary credentials are not configured in backend/.env'));

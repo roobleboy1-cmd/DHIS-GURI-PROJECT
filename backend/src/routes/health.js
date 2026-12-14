@@ -1,17 +1,18 @@
 import { Router } from 'express';
-import { checkDatabaseHealth } from '../config/database.js';
+import { checkMongoHealth } from '../config/mongodb.js';
 
 const router = Router();
 
 router.get('/', async (req, res) => {
-  const health = await checkDatabaseHealth();
+  const mongoHealth = await checkMongoHealth();
 
   res.status(200).json({
     status: 'ok',
-    service: 'GURI DHIS API',
+    service: 'BUILDEXA API',
     timestamp: new Date().toISOString(),
-    database: health.connected ? 'connected' : 'disconnected',
-    engine: health.engine || null
+    database: mongoHealth.connected ? 'connected' : 'disconnected',
+    engine: 'MongoDB Atlas (Mongoose)',
+    mongodb: mongoHealth,
   });
 });
 

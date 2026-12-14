@@ -1,40 +1,30 @@
-import { query } from '../config/database.js';
+import { User } from '../models/index.js';
 import { success, error as sendError, paginated } from '../utils/apiResponse.js';
+import { isValidId, serializeUser } from '../utils/serialize.js';
 
 export const getAllUsers = async (req, res, next) => {
   try {
     const { page = 1, limit = 10, role, search } = req.query;
-    const offset = (page - 1) * limit;
-    let whereClause = '';
-    const params = [];
-    const conditions = [];
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, parseInt(limit, 10) || 10);
 
-    if (role) {
-      params.push(role);
-      conditions.push(`role = $${params.length}`);
-    }
+    const filter = {};
+    if (role) filter.role = role;
     if (search) {
-      params.push(`%${search}%`);
-      conditions.push(`(full_name ILIKE $${params.length} OR email ILIKE $${params.length})`);
+      const regex = new RegExp(search, 'i');
+      filter.$or = [{ fullName: regex }, { email: regex }];
     }
 
-    if (conditions.length > 0) {
-      whereClause = 'WHERE ' + conditions.join(' AND ');
-    }
+    const [total, users] = await Promise.all([
+      User.countDocuments(filter),
+      User.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+    ]);
 
-    const countResult = await query(`SELECT COUNT(*) FROM users ${whereClause}`, params);
-    const total = parseInt(countResult.rows[0].count);
-
-    params.push(limit, offset);
-    const result = await query(
-      `SELECT id, full_name, email, phone, role, avatar_url, is_active, created_at
-       FROM users ${whereClause}
-       ORDER BY created_at DESC
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params
-    );
-
-    return paginated(res, result.rows, page, limit, total);
+    return paginated(res, users.map(serializeUser), pageNum, limitNum, total);
   } catch (err) {
     next(err);
   }
@@ -42,16 +32,16 @@ export const getAllUsers = async (req, res, next) => {
 
 export const getUserById = async (req, res, next) => {
   try {
-    const result = await query(
-      'SELECT id, full_name, email, phone, role, avatar_url, is_active, created_at, updated_at FROM users WHERE id = $1',
-      [req.params.id]
-    );
-
-    if (result.rows.length === 0) {
-      return sendError(res, 'User not found.', 404);
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga isticmaalaha ma saxna.', 400);
     }
 
-    return success(res, result.rows[0]);
+    const user = await User.findById(req.params.id).lean();
+    if (!user) {
+      return sendError(res, 'Isticmaalaha lama helin.', 404);
+    }
+
+    return success(res, serializeUser(user));
   } catch (err) {
     next(err);
   }
@@ -59,19 +49,26 @@ export const getUserById = async (req, res, next) => {
 
 export const updateUserStatus = async (req, res, next) => {
   try {
-    const { is_active } = req.body;
-
-    const result = await query(
-      `UPDATE users SET is_active = $1, updated_at = NOW() WHERE id = $2
-       RETURNING id, full_name, email, role, is_active`,
-      [is_active, req.params.id]
-    );
-
-    if (result.rows.length === 0) {
-      return sendError(res, 'User not found.', 404);
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga isticmaalaha ma saxna.', 400);
     }
 
-    return success(res, result.rows[0], `User ${is_active ? 'activated' : 'deactivated'}.`);
+    const { is_active } = req.body;
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { $set: { isActive: Boolean(is_active) } },
+      { returnDocument: 'after' }
+    ).lean();
+
+    if (!user) {
+      return sendError(res, 'Isticmaalaha lama helin.', 404);
+    }
+
+    return success(
+      res,
+      serializeUser(user),
+      `Akoonka isticmaalaha waa la ${user.isActive ? 'hawlgeliyay' : 'xiray'}.`
+    );
   } catch (err) {
     next(err);
   }
@@ -79,16 +76,21 @@ export const updateUserStatus = async (req, res, next) => {
 
 export const deleteUser = async (req, res, next) => {
   try {
-    const result = await query(
-      'UPDATE users SET is_active = false, updated_at = NOW() WHERE id = $1 RETURNING id, full_name, email',
-      [req.params.id]
-    );
-
-    if (result.rows.length === 0) {
-      return sendError(res, 'User not found.', 404);
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga isticmaalaha ma saxna.', 400);
     }
 
-    return success(res, result.rows[0], 'User deactivated.');
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { $set: { isActive: false } },
+      { returnDocument: 'after' }
+    ).lean();
+
+    if (!user) {
+      return sendError(res, 'Isticmaalaha lama helin.', 404);
+    }
+
+    return success(res, serializeUser(user), 'Akoonka isticmaalaha waa la joojiyay.');
   } catch (err) {
     next(err);
   }
@@ -96,13 +98,16 @@ export const deleteUser = async (req, res, next) => {
 
 export const getUserStats = async (req, res, next) => {
   try {
-    const result = await query(
-      `SELECT role, COUNT(*)::int as count FROM users WHERE is_active = true GROUP BY role`
-    );
+    const [byRoleRaw, total] = await Promise.all([
+      User.aggregate([
+        { $match: { isActive: true } },
+        { $group: { _id: '$role', count: { $sum: 1 } } },
+      ]),
+      User.countDocuments(),
+    ]);
 
-    const total = await query('SELECT COUNT(*)::int as count FROM users');
-
-    return success(res, { by_role: result.rows, total: total.rows[0].count });
+    const by_role = byRoleRaw.map((r) => ({ role: r._id, count: r.count }));
+    return success(res, { by_role, total });
   } catch (err) {
     next(err);
   }

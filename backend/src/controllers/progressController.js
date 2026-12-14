@@ -1,17 +1,46 @@
-import { query } from '../config/database.js';
+import { Project, ProjectProgress, ProjectWorker } from '../models/index.js';
 import { success, error as sendError } from '../utils/apiResponse.js';
-import { notifyUser, notifyAdmins } from '../utils/notify.js';
+import { isValidId, serializeProgress, toIdString } from '../utils/serialize.js';
+import { notifyUser } from '../utils/notify.js';
 
 export const getProjectProgress = async (req, res, next) => {
   try {
-    const result = await query(
-      `SELECT pp.*, u.full_name as updated_by_name
-       FROM project_progress pp JOIN users u ON pp.updated_by = u.id
-       WHERE pp.project_id = $1
-       ORDER BY pp.created_at DESC`,
-      [req.params.projectId]
-    );
-    return success(res, result.rows);
+    if (!isValidId(req.params.projectId)) {
+      return sendError(res, 'Aqoonsiga mashruuca ma saxna.', 400);
+    }
+
+    const project = await Project.findById(req.params.projectId).lean();
+    if (!project) {
+      return sendError(res, 'Mashruuca lama helin.', 404);
+    }
+
+    if (req.user.role === 'client' && toIdString(project.clientId) !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku aragto horumarka mashruucan.', 403);
+    }
+    if (req.user.role === 'engineer' && toIdString(project.engineerId) !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku aragto horumarka mashruucan.', 403);
+    }
+    if (req.user.role === 'contractor' && toIdString(project.contractorId) !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku aragto horumarka mashruucan.', 403);
+    }
+    if (req.user.role === 'worker') {
+      const assigned = await ProjectWorker.exists({
+        projectId: project._id,
+        workerId: req.user.id,
+        status: 'active',
+      });
+      if (!assigned) {
+        return sendError(res, 'Uma lihid rukhsad mashruuc aadan ka tirsanayn.', 403);
+      }
+    }
+
+    const logs = await ProjectProgress.find({ projectId: project._id })
+      .populate('updatedBy', 'fullName role')
+      .populate('projectId', 'title')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return success(res, logs.map(serializeProgress));
   } catch (err) {
     next(err);
   }
@@ -19,72 +48,60 @@ export const getProjectProgress = async (req, res, next) => {
 
 export const addProgress = async (req, res, next) => {
   try {
-    const { title, description, progress_percentage, image_url } = req.body;
-    const projectId = req.params.projectId;
-
-    const result = await query(
-      `INSERT INTO project_progress (project_id, updated_by, title, description, progress_percentage, image_url)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [projectId, req.user.id, title, description, progress_percentage || 0, image_url]
-    );
-
-    // Fetch project details for client notification
-    const projRes = await query(
-      `SELECT p.*, c.full_name as client_name, eng.full_name as engineer_name
-       FROM projects p
-       JOIN users c ON p.client_id = c.id
-       LEFT JOIN users eng ON p.engineer_id = eng.id
-       WHERE p.id = $1`,
-      [projectId]
-    );
-    const proj = projRes.rows[0];
-
-    if (progress_percentage !== undefined && proj) {
-      const pct = Math.min(100, Math.max(0, Number(progress_percentage)));
-      const isCompleted = pct >= 100;
-      const statusUpdate = isCompleted ? 'completed' : (proj.status === 'planning' ? 'in_progress' : proj.status);
-
-      await query(
-        `UPDATE projects
-         SET progress_percentage = $1,
-             status = $2,
-             actual_end_date = CASE WHEN $3 THEN CURRENT_DATE ELSE actual_end_date END,
-             updated_at = NOW()
-         WHERE id = $4`,
-        [pct, statusUpdate, isCompleted, projectId]
-      );
-
-      // Automated client notifications
-      if (isCompleted) {
-        await notifyUser({
-          userId: proj.client_id,
-          title: 'Dhismihii Gurigaaga Waa La Dhameystiray! 🏆',
-          message: `Hambalyo! Dhismaha mashruucaaga "${proj.title}" wuxuu gaaray 100% waana la dhameystiray! Fadlan eeg sawirrada goobta oo samee lacag-bixinta kama dambaysta ah.`,
-          type: 'project',
-          referenceId: Number(projectId),
-          referenceType: 'project'
-        });
-
-        await notifyAdmins({
-          title: 'Mashruuc Dhameystirmay 🏆',
-          message: `Mashruuca "${proj.title}" ee uu gacanta ku hayay Injineer ${proj.engineer_name || 'Engineer'} wuxuu gaaray 100% waxaana loo calaamadeeyay Dhameystiran.`,
-          type: 'project',
-          referenceId: Number(projectId),
-          referenceType: 'project'
-        });
-      } else {
-        await notifyUser({
-          userId: proj.client_id,
-          title: `Horumar Cusub: ${pct}% Goobta Dhismaha 🏗️`,
-          message: `Dhismaha gurigaaga "${proj.title}" waxaa lagu daray heer cusub: "${title}" (${pct}% ayaa la dhameeyay).`,
-          type: 'progress',
-          referenceId: Number(projectId),
-          referenceType: 'project'
-        });
-      }
+    if (!isValidId(req.params.projectId)) {
+      return sendError(res, 'Aqoonsiga mashruuca ma saxna.', 400);
     }
 
-    return success(res, result.rows[0], 'Progress recorded and client notified.', 201);
+    const project = await Project.findById(req.params.projectId);
+    if (!project) {
+      return sendError(res, 'Mashruuca lama helin.', 404);
+    }
+
+    if (req.user.role === 'engineer' && project.engineerId.toString() !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku cusboonaysiiso mashruucan.', 403);
+    }
+    if (req.user.role === 'contractor' && project.contractorId?.toString() !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku cusboonaysiiso mashruucan.', 403);
+    }
+
+    const { title, description, progress_percentage, image_url, expense_amount, expense_category } = req.body;
+    const pct = progress_percentage !== undefined && progress_percentage !== '' ? Number(progress_percentage) : null;
+
+    const log = await ProjectProgress.create({
+      projectId: project._id,
+      updatedBy: req.user.id,
+      title,
+      description: description || null,
+      progressPercentage: pct,
+      imageUrl: image_url || null,
+      expenseAmount: expense_amount ? Number(expense_amount) : 0,
+      expenseCategory: expense_category || null,
+    });
+
+    if (pct !== null && !Number.isNaN(pct)) {
+      project.progressPercentage = Math.min(100, Math.max(0, pct));
+      if (project.progressPercentage === 100) {
+        project.status = 'completed';
+        project.actualEndDate = new Date();
+      }
+      await project.save();
+    }
+
+    await notifyUser({
+      userId: project.clientId,
+      title: 'Warbixin Horumar Cusub',
+      message: `Mashruuca "${project.title}": ${title}${pct !== null ? ` (${pct}%)` : ''}.`,
+      type: 'progress',
+      referenceId: project._id,
+      referenceType: 'project',
+    });
+
+    const populated = await ProjectProgress.findById(log._id)
+      .populate('updatedBy', 'fullName role')
+      .populate('projectId', 'title')
+      .lean();
+
+    return success(res, serializeProgress(populated), 'Warbixinta horumarka waa la keydiyay.', 201);
   } catch (err) {
     next(err);
   }
@@ -92,39 +109,34 @@ export const addProgress = async (req, res, next) => {
 
 export const updateProgress = async (req, res, next) => {
   try {
-    const { title, description, progress_percentage, image_url } = req.body;
-
-    const existing = await query('SELECT * FROM project_progress WHERE id = $1', [req.params.id]);
-    if (existing.rows.length === 0) return sendError(res, 'Progress entry not found.', 404);
-    if (existing.rows[0].updated_by !== req.user.id && req.user.role !== 'admin') {
-      return sendError(res, 'Not authorized.', 403);
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga warbixinta ma saxna.', 400);
     }
 
-    const result = await query(
-      `UPDATE project_progress SET
-       title = COALESCE($1,title), description = COALESCE($2,description),
-       progress_percentage = COALESCE($3,progress_percentage), image_url = COALESCE($4,image_url)
-       WHERE id = $5 RETURNING *`,
-      [title, description, progress_percentage, image_url, req.params.id]
-    );
-
-    const projectId = existing.rows[0].project_id;
-    if (progress_percentage !== undefined) {
-      const pct = Math.min(100, Math.max(0, Number(progress_percentage)));
-      const isCompleted = pct >= 100;
-
-      await query(
-        `UPDATE projects
-         SET progress_percentage = $1,
-             status = CASE WHEN $2 THEN 'completed' ELSE status END,
-             actual_end_date = CASE WHEN $2 THEN CURRENT_DATE ELSE actual_end_date END,
-             updated_at = NOW()
-         WHERE id = $3`,
-        [pct, isCompleted, projectId]
-      );
+    const existing = await ProjectProgress.findById(req.params.id);
+    if (!existing) {
+      return sendError(res, 'Warbixinta horumarka lama helin.', 404);
     }
 
-    return success(res, result.rows[0], 'Progress updated.');
+    if (req.user.role !== 'admin' && existing.updatedBy.toString() !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku beddesho warbixintan.', 403);
+    }
+
+    const { title, description, progress_percentage, image_url, expense_amount, expense_category } = req.body;
+    if (title !== undefined) existing.title = title;
+    if (description !== undefined) existing.description = description;
+    if (progress_percentage !== undefined) existing.progressPercentage = Number(progress_percentage);
+    if (image_url !== undefined) existing.imageUrl = image_url;
+    if (expense_amount !== undefined) existing.expenseAmount = Number(expense_amount) || 0;
+    if (expense_category !== undefined) existing.expenseCategory = expense_category;
+    await existing.save();
+
+    const populated = await ProjectProgress.findById(existing._id)
+      .populate('updatedBy', 'fullName role')
+      .populate('projectId', 'title')
+      .lean();
+
+    return success(res, serializeProgress(populated), 'Warbixinta horumarka waa la cusboonaysiiyay.');
   } catch (err) {
     next(err);
   }
@@ -132,14 +144,21 @@ export const updateProgress = async (req, res, next) => {
 
 export const deleteProgress = async (req, res, next) => {
   try {
-    const existing = await query('SELECT * FROM project_progress WHERE id = $1', [req.params.id]);
-    if (existing.rows.length === 0) return sendError(res, 'Progress entry not found.', 404);
-    if (existing.rows[0].updated_by !== req.user.id && req.user.role !== 'admin') {
-      return sendError(res, 'Not authorized.', 403);
+    if (!isValidId(req.params.id)) {
+      return sendError(res, 'Aqoonsiga warbixinta ma saxna.', 400);
     }
 
-    await query('DELETE FROM project_progress WHERE id = $1', [req.params.id]);
-    return success(res, null, 'Progress deleted.');
+    const existing = await ProjectProgress.findById(req.params.id);
+    if (!existing) {
+      return sendError(res, 'Warbixinta horumarka lama helin.', 404);
+    }
+
+    if (req.user.role !== 'admin' && existing.updatedBy.toString() !== req.user.id) {
+      return sendError(res, 'Ma lihid rukhsad aad ku tirtirto warbixintan.', 403);
+    }
+
+    await existing.deleteOne();
+    return success(res, null, 'Warbixinta horumarka waa la tirtiray.');
   } catch (err) {
     next(err);
   }

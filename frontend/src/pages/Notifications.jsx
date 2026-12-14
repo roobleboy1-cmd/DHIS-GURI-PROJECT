@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, CheckCheck, Trash2, Clock, AlertCircle } from 'lucide-react';
+import { Bell, CheckCheck, Trash2, Clock } from 'lucide-react';
 import api from '../api/axios';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import EmptyState from '../components/common/EmptyState';
 import Pagination from '../components/common/Pagination';
+import { useLanguage } from '../context/LanguageContext';
 import { formatDate } from '../utils/helpers';
 
 const Notifications = () => {
+  const { isSomali } = useLanguage();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
@@ -35,9 +37,7 @@ const Notifications = () => {
   const handleMarkAsRead = async (id) => {
     try {
       await api.patch(`/notifications/${id}/read`);
-      setNotifications(
-        notifications.map((n) => (n.id === id ? { ...n, is_read: true } : n))
-      );
+      setNotifications(notifications.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
     } catch (err) {
       alert(err.response?.data?.message || err.message);
     }
@@ -61,7 +61,11 @@ const Notifications = () => {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Fetching your site notifications..." />;
+  if (loading) {
+    return (
+      <LoadingSpinner message={isSomali ? 'Soo dejinaya ogeysiisyada...' : 'Fetching your site notifications...'} />
+    );
+  }
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
@@ -69,45 +73,53 @@ const Notifications = () => {
     <div className="space-y-6 max-w-4xl mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-800 tracking-tight">System Alerts & Notifications</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Site progress audits, proposal reviews, and structural engineer dispatches.
+          <h1 className="text-2xl font-black text-slate-800 dark:text-white tracking-tight">
+            {isSomali ? 'Ogeysiisyada Nidaamka' : 'System Alerts & Notifications'}
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            {isSomali
+              ? 'Warbixinnada horumarka goobta, codsiyada, iyo fariimaha mashaariicda.'
+              : 'Site progress audits, proposal reviews, and engineering dispatches.'}
           </p>
         </div>
 
         {unreadCount > 0 && (
           <button
             onClick={handleMarkAllRead}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-[#123c69] border border-slate-200 hover:bg-slate-50 shadow-xs transition-colors self-start sm:self-auto"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-[#123c69] dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 shadow-xs transition-colors self-start sm:self-auto"
           >
             <CheckCheck className="w-4 h-4 text-emerald-600" />
-            Mark All as Read
+            {isSomali ? 'Dhammaan u Calaamadee La Akhriyay' : 'Mark All as Read'}
           </button>
         )}
       </div>
 
       {notifications.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-xs">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 shadow-xs">
           <EmptyState
             icon={Bell}
-            title="No notifications at this time"
-            description="You will receive alerts here when engineers log updates on your sites."
+            title={isSomali ? 'Ma jiraan ogeysiisyo hadda' : 'No notifications at this time'}
+            description={
+              isSomali
+                ? 'Waxaad halkan ka heli doontaa ogeysiisyada marka mashaariicdaada la cusboonaysiiyo.'
+                : 'You will receive alerts here when engineers or contractors log updates on your sites.'
+            }
           />
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs divide-y divide-slate-100 overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
           {notifications.map((notif) => (
             <div
               key={notif.id}
               className={`p-4 sm:p-5 flex items-start justify-between gap-4 transition-colors ${
-                notif.is_read ? 'bg-white' : 'bg-blue-50/40'
+                notif.is_read ? 'bg-white dark:bg-slate-900' : 'bg-blue-50/40 dark:bg-blue-950/20'
               }`}
             >
               <div className="flex items-start gap-3.5">
                 <div
                   className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                     notif.is_read
-                      ? 'bg-slate-100 text-slate-400'
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-400'
                       : 'bg-[#123c69] text-white shadow-xs'
                   }`}
                 >
@@ -115,12 +127,10 @@ const Notifications = () => {
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <h4 className="text-xs font-bold text-slate-800">{notif.title}</h4>
-                    {!notif.is_read && (
-                      <span className="w-2 h-2 rounded-full bg-orange-500" />
-                    )}
+                    <h4 className="text-xs font-bold text-slate-800 dark:text-slate-100">{notif.title}</h4>
+                    {!notif.is_read && <span className="w-2 h-2 rounded-full bg-orange-500" />}
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">{notif.message}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{notif.message}</p>
                   <p className="text-[10px] text-slate-400 flex items-center gap-1 pt-0.5">
                     <Clock className="w-3 h-3" /> {formatDate(notif.created_at, true)}
                   </p>
@@ -132,7 +142,7 @@ const Notifications = () => {
                   <button
                     onClick={() => handleMarkAsRead(notif.id)}
                     className="p-1.5 text-slate-400 hover:text-emerald-600 rounded-lg hover:bg-emerald-50 transition-colors"
-                    title="Mark read"
+                    title={isSomali ? 'U calaamadee in la akhriyay' : 'Mark read'}
                   >
                     <CheckCheck className="w-4 h-4" />
                   </button>
@@ -140,7 +150,7 @@ const Notifications = () => {
                 <button
                   onClick={() => handleDelete(notif.id)}
                   className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
-                  title="Delete notification"
+                  title={isSomali ? 'Tirtir ogeysiiska' : 'Delete notification'}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>

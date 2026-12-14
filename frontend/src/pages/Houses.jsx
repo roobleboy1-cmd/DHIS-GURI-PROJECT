@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import EmptyState from '../components/common/EmptyState';
 import Pagination from '../components/common/Pagination';
@@ -26,6 +27,7 @@ import { formatCurrency } from '../utils/helpers';
 
 const Houses = () => {
   const { user, isAuthenticated } = useAuth();
+  const { t, isSomali } = useLanguage();
   const isAdmin = user?.role === 'admin';
 
   const [houses, setHouses] = useState([]);
@@ -126,9 +128,11 @@ const Houses = () => {
       {/* Page Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-black text-slate-800 tracking-tight">Turnkey House Catalog</h1>
-            <p className="text-xs text-slate-500 mt-1">
-              Engineered architectural houses ready for turnkey ground construction.
+            <h1 className="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+              {t('houses_title', 'Turnkey House Catalog')}
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              {t('houses_subtitle', 'Engineered architectural houses ready for turnkey ground construction.')}
             </p>
           </div>
           {isAdmin && (
@@ -136,13 +140,13 @@ const Houses = () => {
               onClick={() => setModalOpen(true)}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-[#123c69] hover:bg-[#1a4f8a] text-white shadow-md transition-all self-start sm:self-auto"
             >
-              <Plus className="w-4 h-4" /> Add House Model
+              <Plus className="w-4 h-4" /> {t('houses_add_new', 'Add House Model')}
             </button>
           )}
         </div>
 
         {/* Filter Controls */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
           <form onSubmit={handleSearchSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="lg:col-span-2 relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -150,51 +154,51 @@ const Houses = () => {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search models or descriptions..."
-                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-slate-800"
+                placeholder={t('houses_search_placeholder', 'Search models or descriptions...')}
+                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
               />
             </div>
 
             <select
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700"
+              className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none"
             >
-              <option value="">All Locations</option>
-              <option value="Mogadishu">Mogadishu</option>
-              <option value="Hargeisa">Hargeisa</option>
-              <option value="Garowe">Garowe</option>
-              <option value="Kismayo">Kismayo</option>
+              <option value="">{t('houses_filter_all', 'All Locations')}</option>
+              <option value="Mogadishu">Muqdisho / Mogadishu</option>
+              <option value="Hargeisa">Hargeysa / Hargeisa</option>
+              <option value="Garowe">Garoowe / Garowe</option>
+              <option value="Kismayo">Kismaayo / Kismayo</option>
             </select>
 
             <select
               value={bedrooms}
               onChange={(e) => setBedrooms(e.target.value)}
-              className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700"
+              className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none"
             >
-              <option value="">Any Bedrooms</option>
-              <option value="2">2+ Bedrooms</option>
-              <option value="3">3+ Bedrooms</option>
-              <option value="4">4+ Bedrooms</option>
-              <option value="5">5+ Bedrooms</option>
+              <option value="">{isSomali ? 'Qolalka Jiifka (Dhammaan)' : 'Any Bedrooms'}</option>
+              <option value="2">2+ {t('houses_bedrooms', 'Bedrooms')}</option>
+              <option value="3">3+ {t('houses_bedrooms', 'Bedrooms')}</option>
+              <option value="4">4+ {t('houses_bedrooms', 'Bedrooms')}</option>
+              <option value="5">5+ {t('houses_bedrooms', 'Bedrooms')}</option>
             </select>
 
             <button
               type="submit"
               className="px-4 py-2 text-xs font-bold bg-orange-500 hover:bg-orange-600 text-white rounded-lg transition-colors shadow-xs"
             >
-              Apply Filter
+              {t('btn_filter', 'Apply Filter')}
             </button>
           </form>
         </div>
 
         {/* Listing Grid */}
         {loading ? (
-          <LoadingSpinner message="Searching house models..." />
+          <LoadingSpinner message={isSomali ? 'Waa la raadinayaa guryaha...' : 'Searching house models...'} />
         ) : houses.length === 0 ? (
           <EmptyState
-            title="No house models found"
-            description="Try modifying your search keywords or location criteria."
+            title={t('houses_no_found', 'No house models found')}
+            description={isSomali ? 'Isku day inaad beddesho erayada raadinta ama goobta.' : 'Try modifying your search keywords or location criteria.'}
           />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -234,20 +238,20 @@ const Houses = () => {
                       <MapPin className="w-3.5 h-3.5 text-orange-500" />
                       <span>{house.location || 'Somalia'}</span>
                     </div>
-                    <h3 className="font-bold text-slate-800 text-base group-hover:text-primary transition-colors line-clamp-1">
+                    <h3 className="font-bold text-slate-900 dark:text-white text-base group-hover:text-orange-500 transition-colors line-clamp-1">
                       {house.title}
                     </h3>
-                    <p className="text-xs text-slate-500 line-clamp-2 mt-1">
-                      {house.description || 'Turnkey engineered residence.'}
+                    <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mt-1">
+                      {house.description || (isSomali ? 'Guri casri ah oo dhismihiisu diyaar yahay.' : 'Turnkey engineered residence.')}
                     </p>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                     <span className="flex items-center gap-1">
-                      <Bed className="w-4 h-4 text-slate-400" /> {house.bedrooms || 0} Beds
+                      <Bed className="w-4 h-4 text-slate-400" /> {house.bedrooms || 0} {t('houses_bedrooms', 'Beds')}
                     </span>
                     <span className="flex items-center gap-1">
-                      <Bath className="w-4 h-4 text-slate-400" /> {house.bathrooms || 0} Baths
+                      <Bath className="w-4 h-4 text-slate-400" /> {house.bathrooms || 0} {t('houses_bathrooms', 'Baths')}
                     </span>
                     <span className="flex items-center gap-1">
                       <Maximize2 className="w-4 h-4 text-slate-400" /> {house.area_sqm || 0} m²
@@ -256,9 +260,9 @@ const Houses = () => {
 
                   <Link
                     to={`/houses/${house.id}`}
-                    className="w-full py-2.5 rounded-xl text-center text-xs font-bold bg-slate-100 hover:bg-[#123c69] hover:text-white text-slate-700 transition-colors"
+                    className="w-full py-2.5 rounded-xl text-center text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-[#123c69] hover:text-white dark:hover:bg-orange-500 text-slate-700 dark:text-slate-200 transition-colors"
                   >
-                    View Architectural Specifications
+                    {t('houses_view_details', 'View Architectural Specifications')}
                   </Link>
                 </div>
               </div>

@@ -4,11 +4,11 @@ import { error as sendError } from '../utils/apiResponse.js';
 export const validate = (req, res, next) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
-    const extractedErrors = errors.array().map(err => ({
+    const extractedErrors = errors.array().map((err) => ({
       field: err.path,
-      message: err.msg
+      message: err.msg,
     }));
-    return sendError(res, 'Validation failed.', 400, extractedErrors);
+    return sendError(res, 'Xogta la soo diray ma buuxin shuruudaha.', 400, extractedErrors);
   }
   next();
 };

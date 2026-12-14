@@ -36,6 +36,7 @@ temp/
 *.exe
 cloudflared.exe
 database/data/
+database/backups/
 
 # Local Netlify folder
 .netlify

@@ -14,9 +14,9 @@ const router = Router();
 
 router.post('/', authenticate, authorize('client'), createRequest);
 router.get('/my-requests', authenticate, authorize('client'), getMyRequests);
-router.get('/', authenticate, authorize('admin', 'engineer'), getAllRequests);
+router.get('/', authenticate, authorize('admin', 'engineer', 'contractor'), getAllRequests);
 router.get('/:id', authenticate, getRequestById);
-router.patch('/:id/status', authenticate, authorize('admin', 'engineer'), updateRequestStatus);
+router.patch('/:id/status', authenticate, authorize('admin', 'engineer', 'contractor'), updateRequestStatus);
 router.patch('/:id/assign-engineer', authenticate, authorize('admin'), assignEngineer);
 
 export default router;
